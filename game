@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASHEN SIGNAL — 3D LAN-Koop Prototyp</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07080a;
+      color: #e6e8ec;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    #scene-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .vignette {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      box-shadow: inset 0 0 88px rgba(0, 0, 0, 0.44);
+      transition: box-shadow 0.25s ease;
+      z-index: 10;
+    }
+    .vignette.panic {
+      box-shadow: inset 0 0 132px rgba(185, 28, 28, 0.48);
+    }
+    .emf-flash {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(73, 197, 182, 0.08);
+      opacity: 0;
+      transition: opacity 0.08s ease;
+      z-index: 11;
+    }
+    .crosshair {
+      pointer-events: none;
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: 8px;
+      height: 8px;
+      margin-left: -4px;
+      margin-top: -4px;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.65);
+      background: rgba(229, 138, 43, 0.45);
+      z-index: 20;
+    }
+    .glass {
+      background: rgba(11, 13, 17, 0.84);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene-canvas"></canvas>
+  <div id="vignette" class="vignette"></div>
+  <div id="emf-flash" class="emf-flash"></div>
+  <div id="crosshair" class="crosshair hidden"></div>
+
+  <!-- Minimal In-Game HUD -->
+  <div id="hud" class="hidden fixed inset-0 z-20 pointer-events-none">
+    <div class="flex items-start justify-between p-4 gap-3">
+      <div class="glass rounded-xl px-3.5 py-2 flex items-center gap-3 text-xs font-mono">
+        <span id="hud-sector" class="text-amber-400 font-bold">SEKTOR 1</span>
+        <span class="text-white/25">|</span>
+        <span id="hud-timer" class="text-slate-200">00:00 / 60:00</span>
+        <span id="hud-mode" class="rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-emerald-300">Solo + UNIT-04</span>
+      </div>
+
+      <div class="pointer-events-auto flex items-center gap-2">
+        <button id="hud-menu-btn" type="button" class="glass rounded-xl px-3 py-2 text-xs font-mono text-slate-200 hover:border-amber-400/60 transition">
+          [M] Menü
+        </button>
+      </div>
+    </div>
+
+    <div class="fixed bottom-5 left-1/2 -translate-x-1/2 w-[92vw] max-w-xl text-center">
+      <div id="hud-prompt" class="glass inline-block rounded-xl px-4 py-2 text-xs sm:text-sm font-mono text-amber-100">
+        [WASD] Gehen · [Maus] Umschauen · [F] Lampe · [E] Interagieren · [Q] Blitz · [M] Menü
+      </div>
+      <div id="hud-toast" class="mt-2 text-xs font-mono text-emerald-300 opacity-0 transition-opacity duration-300"></div>
+    </div>
+  </div>
+
+  <!-- Compact Drawer (M Key or Top-Right Button) -->
+  <div id="drawer" class="hidden fixed top-16 right-4 z-30 w-80 max-w-[92vw] glass rounded-2xl p-4 space-y-4 text-xs">
+    <div class="flex items-center justify-between border-b border-white/10 pb-2">
+      <span class="font-mono font-bold uppercase tracking-wider text-amber-400">Schnellmenü</span>
+      <button id="drawer-close" type="button" class="text-slate-400 hover:text-white font-mono">✕</button>
+    </div>
+
+    <div class="space-y-1.5">
+      <div class="font-mono text-[11px] text-slate-400">Sektor (1–5)</div>
+      <div class="grid grid-cols-5 gap-1.5">
+        <button data-sector="1" class="sector-btn rounded-lg bg-amber-500/20 border border-amber-400/50 py-1.5 font-mono text-amber-200">1</button>
+        <button data-sector="2" class="sector-btn rounded-lg bg-white/5 border border-white/10 py-1.5 font-mono text-slate-300">2</button>
+        <button data-sector="3" class="sector-btn rounded-lg bg-white/5 border border-white/10 py-1.5 font-mono text-slate-300">3</button>
+        <button data-sector="4" class="sector-btn rounded-lg bg-white/5 border border-white/10 py-1.5 font-mono text-slate-300">4</button>
+        <button data-sector="5" class="sector-btn rounded-lg bg-white/5 border border-white/10 py-1.5 font-mono text-slate-300">5</button>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2">
+      <span class="font-mono text-slate-200">KI-Partner (UNIT-04)</span>
+      <button id="toggle-ai-btn" type="button" class="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1 font-mono text-emerald-200">AN</button>
+    </div>
+
+    <div class="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2">
+      <span class="font-mono text-slate-200">Audio-Synth (Brummen/Funk)</span>
+      <button id="toggle-audio-btn" type="button" class="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 font-mono text-slate-200">AUS</button>
+    </div>
+
+    <div class="space-y-1.5 rounded-xl bg-white/5 px-3 py-2.5">
+      <div class="flex items-center justify-between font-mono text-[11px]">
+        <span class="text-slate-200">Grundlicht</span>
+        <span id="light-preset-label" class="text-amber-300">Lesbar</span>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button data-light="dark" type="button" class="light-btn rounded-lg bg-white/5 border border-white/10 py-1 font-mono text-[11px] text-slate-300">Dunkel</button>
+        <button data-light="readable" type="button" class="light-btn rounded-lg bg-amber-500/20 border border-amber-400/50 py-1 font-mono text-[11px] text-amber-200">Lesbar</button>
+        <button data-light="contrast" type="button" class="light-btn rounded-lg bg-white/5 border border-white/10 py-1 font-mono text-[11px] text-slate-300">Kontrast</button>
+      </div>
+      <input id="light-slider" type="range" min="0.55" max="1.45" step="0.05" value="1.0" class="w-full accent-amber-400 cursor-pointer" />
+    </div>
+
+    <div class="rounded-xl border border-white/10 bg-black/35 p-3 space-y-1 font-mono text-[11px] text-slate-300">
+      <div id="drawer-lan-info">LAN: Lokaler Raum-Modus · Port 27015</div>
+      <div class="text-amber-300/90">Kopfhörer empfohlen (kein Echo im Zimmer).</div>
+    </div>
+
+    <button id="return-menu-btn" type="button" class="w-full rounded-xl border border-red-400/40 bg-red-500/15 py-2 font-mono text-xs text-red-200 hover:bg-red-500/25 transition">
+      Zurück zum Startmenü
+    </button>
+  </div>
+
+  <!-- Ultra-Clean Minimal Start Menu Overlay -->
+  <div id="start-menu" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/35">
+    <div class="glass w-full max-w-md rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl">
+      <div class="space-y-1 text-center">
+        <h1 class="text-2xl sm:text-3xl font-bold tracking-wider text-white">ASHEN SIGNAL</h1>
+        <p class="text-xs sm:text-sm text-slate-300">2-PC LAN-Koop · 60-Minuten-Konzept</p>
+      </div>
+
+      <!-- Only 3 big, obvious buttons -->
+      <div class="space-y-2.5">
+        <button id="btn-start-solo" type="button" class="w-full rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-3.5 px-4 text-sm tracking-wide transition active:scale-[0.99]">
+          3D-RUNDGANG STARTEN
+        </button>
+
+        <button id="btn-open-host" type="button" class="w-full rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold py-3.5 px-4 text-sm transition active:scale-[0.99]">
+          LAN-HOST (PC 1)
+        </button>
+
+        <button id="btn-open-join" type="button" class="w-full rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold py-3.5 px-4 text-sm transition active:scale-[0.99]">
+          LAN-BEITRETEN (PC 2)
+        </button>
+      </div>
+
+      <!-- Tiny 2-field LAN Host Card -->
+      <div id="host-card" class="hidden rounded-2xl border border-amber-400/35 bg-black/55 p-4 space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-2.5">
+          <label class="space-y-1">
+            <span class="font-mono text-[10px] text-slate-400">Port</span>
+            <input id="host-port" type="text" value="27015" class="w-full rounded-xl bg-white/10 border border-white/15 px-3 py-2 font-mono text-white focus:outline-none focus:border-amber-400" />
+          </label>
+          <label class="space-y-1">
+            <span class="font-mono text-[10px] text-slate-400">Lokale IP / Name</span>
+            <input id="host-ip" type="text" value="192.168.178.42" class="w-full rounded-xl bg-white/10 border border-white/15 px-3 py-2 font-mono text-white focus:outline-none focus:border-amber-400" />
+          </label>
+        </div>
+        <label class="flex items-center gap-2 font-mono text-[11px] text-slate-200 cursor-pointer">
+          <input id="host-firewall" type="checkbox" checked class="accent-amber-500 rounded" />
+          Windows-Firewall Heimnetz freigegeben
+        </label>
+        <button id="host-start-btn" type="button" class="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 font-mono transition">
+          Lobby starten
+        </button>
+      </div>
+
+      <!-- Tiny 1-field LAN Join Card -->
+      <div id="join-card" class="hidden rounded-2xl border border-sky-400/35 bg-black/55 p-4 space-y-3 text-xs">
+        <label class="block space-y-1">
+          <span class="font-mono text-[10px] text-slate-400">Host-IP im Router</span>
+          <input id="join-ip" type="text" value="192.168.178.42" placeholder="z. B. 192.168.178.42" class="w-full rounded-xl bg-white/10 border border-white/15 px-3 py-2 font-mono text-white focus:outline-none focus:border-sky-400" />
+        </label>
+        <button id="join-connect-btn" type="button" class="w-full rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold py-2.5 font-mono transition">
+          Verbinden
+        </button>
+      </div>
+
+      <div id="fallback-note" class="hidden rounded-xl border border-amber-400/40 bg-amber-500/10 p-2.5 text-[11px] font-mono text-amber-200 text-center">
+        Offline-Modus: Three.js CDN nicht erreichbar — 2D-Fallback aktiv.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // --- State ---
+      const state = {
+        inGame: false,
+        mode: 'Solo + UNIT-04',
+        sector: 1,
+        elapsedSec: 0,
+        powerOn: false,
+        doorOpen: false,
+        flashlightOn: true,
+        aiPartnerOn: true,
+        audioOn: false,
+        lightPreset: 'readable',
+        lightBoost: 1.0,
+        flashCooldown: 0,
+        monsterStunTimer: 0,
+        lanInfo: 'LAN: Lokaler Raum-Modus · Port 27015',
+      };
+
+      const sectorNames = {
+        1: 'SEKTOR 1 · SCHLEUSE',
+        2: 'SEKTOR 2 · KÜHLHAUS',
+        3: 'SEKTOR 3 · SERVER',
+        4: 'SEKTOR 4 · FRACHT',
+        5: 'SEKTOR 5 · REAKTOR',
+      };
+
+      // --- DOM Refs ---
+      const canvas = document.getElementById('scene-canvas');
+      const startMenu = document.getElementById('start-menu');
+      const hostCard = document.getElementById('host-card');
+      const joinCard = document.getElementById('join-card');
+      const hud = document.getElementById('hud');
+      const drawer = document.getElementById('drawer');
+      const crosshair = document.getElementById('crosshair');
+      const vignette = document.getElementById('vignette');
+      const emfFlash = document.getElementById('emf-flash');
+      const hudSector = document.getElementById('hud-sector');
+      const hudTimer = document.getElementById('hud-timer');
+      const hudMode = document.getElementById('hud-mode');
+      const hudPrompt = document.getElementById('hud-prompt');
+      const hudToast = document.getElementById('hud-toast');
+      const drawerLanInfo = document.getElementById('drawer-lan-info');
+
+      let toastTimeout = null;
+      function showToast(msg) {
+        hudToast.textContent = msg;
+        hudToast.style.opacity = '1';
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => {
+          hudToast.style.opacity = '0';
+        }, 2600);
+      }
+
+      // --- Web Audio API Synth ---
+      let audioCtx = null;
+      let masterGain = null;
+      let droneOsc = null;
+      let noiseNode = null;
+
+      function toggleAudio(forceState) {
+        const next = typeof forceState === 'boolean' ? forceState : !state.audioOn;
+        state.audioOn = next;
+        const btn = document.getElementById('toggle-audio-btn');
+        if (next) {
+          try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!audioCtx) {
+              audioCtx = new Ctx();
+              masterGain = audioCtx.createGain();
+              masterGain.gain.value = 0.14;
+              masterGain.connect(audioCtx.destination);
+
+              droneOsc = audioCtx.createOscillator();
+              droneOsc.type = 'sawtooth';
+              droneOsc.frequency.value = 54;
+              const filter = audioCtx.createBiquadFilter();
+              filter.type = 'lowpass';
+              filter.frequency.value = 135;
+              const dGain = audioCtx.createGain();
+              dGain.gain.value = 0.35;
+              droneOsc.connect(filter);
+              filter.connect(dGain);
+              dGain.connect(masterGain);
+              droneOsc.start();
+
+              const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
+              const ch = buf.getChannelData(0);
+              for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * 0.25;
+              noiseNode = audioCtx.createBufferSource();
+              noiseNode.buffer = buf;
+              noiseNode.loop = true;
+              const bp = audioCtx.createBiquadFilter();
+              bp.type = 'bandpass';
+              bp.frequency.value = 1600;
+              const nGain = audioCtx.createGain();
+              nGain.gain.value = 0.12;
+              noiseNode.connect(bp);
+              bp.connect(nGain);
+              nGain.connect(masterGain);
+              noiseNode.start();
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (masterGain) masterGain.gain.value = 0.14;
+          } catch (_) {
+            // Audio blocked or unsupported
+          }
+          btn.textContent = 'AN';
+          btn.className = 'rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1 font-mono text-emerald-200';
+        } else {
+          if (masterGain && audioCtx) masterGain.gain.value = 0;
+          btn.textContent = 'AUS';
+          btn.className = 'rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 font-mono text-slate-200';
+        }
+      }
+
+      // --- Start Menu Interactions ---
+      document.getElementById('btn-open-host').addEventListener('click', () => {
+        hostCard.classList.toggle('hidden');
+        joinCard.classList.add('hidden');
+      });
+      document.getElementById('btn-open-join').addEventListener('click', () => {
+        joinCard.classList.toggle('hidden');
+        hostCard.classList.add('hidden');
+      });
+
+      function enterGame(modeLabel, lanSummary) {
+        state.mode = modeLabel;
+        state.lanInfo = lanSummary;
+        hudMode.textContent = modeLabel;
+        drawerLanInfo.textContent = lanSummary;
+        startMenu.classList.add('hidden');
+        hud.classList.remove('hidden');
+        crosshair.classList.remove('hidden');
+        state.inGame = true;
+        showToast(modeLabel + ' aktiv — Klicke ins Bild für Maus-Look.');
+        requestPointerLockSafe();
+      }
+
+      function requestPointerLockSafe() {
+        if (!state.inGame || drawer && !drawer.classList.contains('hidden')) return;
+        try {
+          if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+            canvas.requestPointerLock();
+          }
+        } catch (_) {}
+      }
+
+      document.getElementById('btn-start-solo').addEventListener('click', () => {
+        enterGame('Solo + UNIT-04', 'Lokaler 3D-Rundgang · Router-LAN bereit');
+      });
+
+      document.getElementById('host-start-btn').addEventListener('click', () => {
+        const port = document.getElementById('host-port').value.trim() || '27015';
+        const ip = document.getElementById('host-ip').value.trim() || '192.168.178.42';
+        const fw = document.getElementById('host-firewall').checked ? 'Firewall OK' : 'Firewall prüfen';
+        enterGame('LAN Host', `HOST ${ip}:${port} · ${fw}`);
+      });
+
+      document.getElementById('join-connect-btn').addEventListener('click', () => {
+        const ip = document.getElementById('join-ip').value.trim() || '192.168.178.42';
+        enterGame('LAN Client', `Verbunden mit ${ip}:27015`);
+      });
+
+      // --- Drawer Controls ---
+      function setDrawerOpen(open) {
+        drawer.classList.toggle('hidden', !open);
+        if (open) {
+          if (document.pointerLockElement && document.exitPointerLock) {
+            try { document.exitPointerLock(); } catch (_) {}
+          }
+        } else if (state.inGame) {
+          requestPointerLockSafe();
+        }
+      }
+
+      document.getElementById('hud-menu-btn').addEventListener('click', () => {
+        setDrawerOpen(drawer.classList.contains('hidden'));
+      });
+      document.getElementById('drawer-close').addEventListener('click', () => setDrawerOpen(false));
+      document.getElementById('return-menu-btn').addEventListener('click', () => {
+        setDrawerOpen(false);
+        state.inGame = false;
+        hud.classList.add('hidden');
+        crosshair.classList.add('hidden');
+        startMenu.classList.remove('hidden');
+        vignette.classList.remove('panic');
+      });
+
+      document.querySelectorAll('.sector-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sec = Number(btn.dataset.sector);
+          state.sector = sec;
+          hudSector.textContent = sectorNames[sec] || `SEKTOR ${sec}`;
+          document.querySelectorAll('.sector-btn').forEach((b) => {
+            const active = Number(b.dataset.sector) === sec;
+            b.className = active
+              ? 'sector-btn rounded-lg bg-amber-500/20 border border-amber-400/50 py-1.5 font-mono text-amber-200'
+              : 'sector-btn rounded-lg bg-white/5 border border-white/10 py-1.5 font-mono text-slate-300';
+          });
+          applySectorMood(sec);
+          showToast(`Gewechselt zu ${sectorNames[sec]}`);
+        });
+      });
+
+      document.getElementById('toggle-ai-btn').addEventListener('click', (e) => {
+        state.aiPartnerOn = !state.aiPartnerOn;
+        e.target.textContent = state.aiPartnerOn ? 'AN' : 'AUS';
+        e.target.className = state.aiPartnerOn
+          ? 'rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1 font-mono text-emerald-200'
+          : 'rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 font-mono text-slate-300';
+        if (unit04Group) unit04Group.visible = state.aiPartnerOn;
+        showToast(state.aiPartnerOn ? 'UNIT-04 aktiv.' : 'UNIT-04 deaktiviert.');
+      });
+
+      document.getElementById('toggle-audio-btn').addEventListener('click', () => toggleAudio());
+
+      function updateLightUI() {
+        const labels = { dark: 'Dunkel', readable: 'Lesbar', contrast: 'Kontrast' };
+        const labelEl = document.getElementById('light-preset-label');
+        const sliderEl = document.getElementById('light-slider');
+        if (labelEl) labelEl.textContent = `${labels[state.lightPreset] || 'Lesbar'} (${Math.round(state.lightBoost * 100)}%)`;
+        if (sliderEl) sliderEl.value = String(state.lightBoost);
+        document.querySelectorAll('.light-btn').forEach((btn) => {
+          const active = btn.dataset.light === state.lightPreset;
+          btn.className = active
+            ? 'light-btn rounded-lg bg-amber-500/20 border border-amber-400/50 py-1 font-mono text-[11px] text-amber-200'
+            : 'light-btn rounded-lg bg-white/5 border border-white/10 py-1 font-mono text-[11px] text-slate-300';
+        });
+        applySectorMood(state.sector);
+      }
+
+      document.querySelectorAll('.light-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.lightPreset = btn.dataset.light;
+          if (state.lightPreset === 'dark') state.lightBoost = 0.72;
+          else if (state.lightPreset === 'readable') state.lightBoost = 1.0;
+          else state.lightBoost = 1.28;
+          updateLightUI();
+          showToast(`Grundlicht: ${btn.textContent}`);
+        });
+      });
+
+      document.getElementById('light-slider').addEventListener('input', (e) => {
+        state.lightBoost = parseFloat(e.target.value) || 1.0;
+        updateLightUI();
+      });
+
+      // --- Input Handling ---
+      const keys = {};
+      let yaw = 0;
+      let pitch = 0;
+      let isDraggingLook = false;
+      let lastPointerX = 0;
+      let lastPointerY = 0;
+      canvas.addEventListener('click', () => {
+        if (state.inGame && drawer.classList.contains('hidden')) {
+          requestPointerLockSafe();
+        }
+      });
+
+      canvas.addEventListener('mousedown', (e) => {
+        if (!state.inGame || drawer && !drawer.classList.contains('hidden')) return;
+        if (document.pointerLockElement !== canvas) {
+          isDraggingLook = true;
+          lastPointerX = e.clientX;
+          lastPointerY = e.clientY;
+        }
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDraggingLook = false;
+      });
+
+      document.addEventListener('mousemove', (e) => {
+        if (!state.inGame) return;
+        const sens = 0.0022;
+        if (document.pointerLockElement === canvas) {
+          yaw -= e.movementX * sens;
+          pitch -= e.movementY * sens;
+          pitch = Math.max(-1.25, Math.min(1.25, pitch));
+        } else if (isDraggingLook) {
+          const dx = e.clientX - lastPointerX;
+          const dy = e.clientY - lastPointerY;
+          lastPointerX = e.clientX;
+          lastPointerY = e.clientY;
+          yaw -= dx * sens * 1.45;
+          pitch -= dy * sens * 1.45;
+          pitch = Math.max(-1.25, Math.min(1.25, pitch));
+        }
+      });
+
+      // --- Three.js Scene Setup (with graceful fallback) ---
+      const hasThree = typeof window.THREE !== 'undefined';
+      let scene, camera, renderer, hemiLight, ambientFill, flashlight, flashlightBeam, emergencyLight, fillLights = [], steamPoints, monsterGroup, unit04Group;
+      let generatorMesh, doorMesh, hatchMesh;
+      const colliders = [];
+      const playerPos = { x: 0, y: 1.7, z: 12 };
+      const monsterPos = { x: 0, z: -12, dir: 1 };
+
+      function applySectorMood(sec) {
+        if (!scene || !scene.fog) return;
+        const presets = {
+          dark: { fogMul: 1.35, ambMul: 0.65, hemiMul: 0.62, fillMul: 0.65 },
+          readable: { fogMul: 0.72, ambMul: 1.0, hemiMul: 1.0, fillMul: 1.0 },
+          contrast: { fogMul: 0.85, ambMul: 1.15, hemiMul: 1.18, fillMul: 1.25 },
+        };
+        const p = presets[state.lightPreset] || presets.readable;
+        const boost = state.lightBoost;
+        const fogColors = { 1: 0x161d28, 2: 0x1c2832, 3: 0x121722, 4: 0x221917, 5: 0x291516 };
+        const baseFogDensity = { 1: 0.024, 2: 0.033, 3: 0.035, 4: 0.026, 5: 0.028 };
+        scene.fog.color.setHex(fogColors[sec] || 0x161d28);
+        scene.fog.density = (baseFogDensity[sec] || 0.024) * p.fogMul / Math.max(0.75, Math.min(1.25, boost));
+
+        const sectorHemi = { 1: 0.62, 2: 0.68, 3: 0.48, 4: 0.58, 5: 0.55 };
+        if (hemiLight) hemiLight.intensity = (sectorHemi[sec] || 0.58) * p.hemiMul * boost;
+        if (ambientFill) ambientFill.intensity = 0.24 * p.ambMul * boost;
+        fillLights.forEach((l) => {
+          l.intensity = (l.userData.baseIntensity || 1.1) * p.fillMul * boost;
+        });
+        if (flashlight) flashlight.intensity = 3.8 * (0.8 + 0.2 * boost);
+        if (flashlightBeam && flashlightBeam.material) {
+          flashlightBeam.material.opacity = state.flashlightOn ? 0.14 * Math.min(1.3, boost) : 0;
+        }
+      }
+
+      function triggerFlash() {
+        if (state.flashCooldown > 0) return;
+        state.flashCooldown = 4.0;
+        emfFlash.style.opacity = '1';
+        setTimeout(() => { emfFlash.style.opacity = '0'; }, 140);
+        const dMonster = Math.hypot(playerPos.x - monsterPos.x, playerPos.z - monsterPos.z);
+        if (dMonster < 11) {
+          state.monsterStunTimer = 3.2;
+          showToast('Kamera-Blitz: THE SIGNAL kurz geblendet!');
+        } else {
+          showToast('Kamera-Blitz ausgelöst.');
+        }
+      }
+
+      if (!hasThree) {
+        document.getElementById('fallback-note').classList.remove('hidden');
+        const ctx2d = canvas.getContext('2d');
+        function resize2d() {
+          canvas.width = window.innerWidth;
+          canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize2d);
+        resize2d();
+        function loop2d(now) {
+          const t = (now || 0) * 0.001;
+          ctx2d.fillStyle = '#181e27';
+          ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+          const g = ctx2d.createRadialGradient(canvas.width * 0.5, canvas.height * 0.5, 40, canvas.width * 0.5, canvas.height * 0.5, canvas.width * 0.62);
+          g.addColorStop(0, 'rgba(229,158,72,0.24)');
+          g.addColorStop(0.55, 'rgba(54,68,88,0.22)');
+          g.addColorStop(1, 'rgba(12,16,22,0.68)');
+          ctx2d.fillStyle = g;
+          ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+          ctx2d.strokeStyle = 'rgba(203,213,225,0.18)';
+          for (let i = -4; i <= 4; i++) {
+            ctx2d.beginPath();
+            ctx2d.moveTo(canvas.width * 0.5 + i * 70, 0);
+            ctx2d.lineTo(canvas.width * 0.5 + i * 210 + Math.sin(t + i) * 14, canvas.height);
+            ctx2d.stroke();
+          }
+          requestAnimationFrame(loop2d);
+        }
+        requestAnimationFrame(loop2d);
+      } else {
+        scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x161d28, 0.024);
+
+        camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 90);
+        camera.position.set(playerPos.x, playerPos.y, playerPos.z);
+
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.16;
+
+        // Readable base lighting: Hemisphere + subtle fill + diffuse corridor/wall lights
+        hemiLight = new THREE.HemisphereLight(0x7e94ad, 0x3b4452, 0.58);
+        scene.add(hemiLight);
+
+        ambientFill = new THREE.AmbientLight(0x58687d, 0.24);
+        scene.add(ambientFill);
+
+        emergencyLight = new THREE.PointLight(0xe04a3b, 2.2, 24);
+        emergencyLight.position.set(0, 3.6, -4);
+        scene.add(emergencyLight);
+
+        const corridorPositions = [
+          { x: 0, y: 3.7, z: 12, color: 0x8ea4bd, intensity: 1.25 },
+          { x: 0, y: 3.7, z: 1.5, color: 0x9aa8b8, intensity: 1.15 },
+          { x: 0, y: 3.7, z: -11.5, color: 0x8799ad, intensity: 1.2 },
+        ];
+        corridorPositions.forEach((cfg) => {
+          const pl = new THREE.PointLight(cfg.color, cfg.intensity, 18);
+          pl.position.set(cfg.x, cfg.y, cfg.z);
+          pl.userData.baseIntensity = cfg.intensity;
+          scene.add(pl);
+          fillLights.push(pl);
+        });
+
+        // Flashlight Cone (SpotLight) + soft volumetric beam
+        flashlight = new THREE.SpotLight(0xfff3dc, 3.8, 30, Math.PI / 5.2, 0.58, 1.25);
+        flashlight.position.set(0, 0, 0);
+        const targetObj = new THREE.Object3D();
+        targetObj.position.set(0, -0.1, -8);
+        camera.add(flashlight);
+        camera.add(targetObj);
+        flashlight.target = targetObj;
+
+        const beamGeo = new THREE.ConeGeometry(1.35, 7.5, 16, 1, true);
+        beamGeo.translate(0, -3.75, 0);
+        beamGeo.rotateX(-Math.PI / 2);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0xffe8bd,
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        flashlightBeam = new THREE.Mesh(beamGeo, beamMat);
+        flashlightBeam.position.set(0.18, -0.14, -0.4);
+        camera.add(flashlightBeam);
+        scene.add(camera);
+
+        // Wet-looking industrial floor with subtle puddle sheen & guide strips
+        const floorMat = new THREE.MeshStandardMaterial({
+          color: 0x2a313c,
+          roughness: 0.24,
+          metalness: 0.62,
+        });
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 42), floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        const guideMat = new THREE.MeshStandardMaterial({
+          color: 0x4b5563,
+          emissive: 0xd97706,
+          emissiveIntensity: 0.22,
+          roughness: 0.4,
+        });
+        [-1.6, 1.6].forEach((gx) => {
+          const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 34), guideMat);
+          strip.rotation.x = -Math.PI / 2;
+          strip.position.set(gx, 0.015, 0);
+          scene.add(strip);
+        });
+
+        // Ceiling & Overhead Pipes
+        const ceilMat = new THREE.MeshStandardMaterial({ color: 0x222832, roughness: 0.78, metalness: 0.35 });
+        const ceil = new THREE.Mesh(new THREE.PlaneGeometry(12, 42), ceilMat);
+        ceil.rotation.x = Math.PI / 2;
+        ceil.position.y = 4.5;
+        scene.add(ceil);
+
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0x333c4a, roughness: 0.7, metalness: 0.42 });
+        const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 42), wallMat);
+        leftWall.position.set(-5.8, 2.3, 0);
+        scene.add(leftWall);
+
+        const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.6, 42), wallMat);
+        rightWall.position.set(5.8, 2.3, 0);
+        scene.add(rightWall);
+
+        const backWall = new THREE.Mesh(new THREE.BoxGeometry(12, 4.6, 0.6), wallMat);
+        backWall.position.set(0, 2.3, -20);
+        scene.add(backWall);
+
+        const frontWall = new THREE.Mesh(new THREE.BoxGeometry(12, 4.6, 0.6), wallMat);
+        frontWall.position.set(0, 2.3, 20);
+        scene.add(frontWall);
+
+        // Pillars with collision + subtle edge strips for readability
+        const pillarMat = new THREE.MeshStandardMaterial({ color: 0x414c5e, roughness: 0.52, metalness: 0.58 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0x334155, emissiveIntensity: 0.35, roughness: 0.35 });
+        const pillarCoords = [[-3.4, -1], [3.4, -9], [-3.4, -12]];
+        pillarCoords.forEach(([px, pz]) => {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.5, 1.1), pillarMat);
+          m.position.set(px, 2.25, pz);
+          scene.add(m);
+          const trim = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.14, 1.16), trimMat);
+          trim.position.set(px, 1.15, pz);
+          scene.add(trim);
+          colliders.push({ x: px, z: pz, r: 0.95 });
+        });
+
+        // Reflective Pipes along ceiling
+        const pipeMat = new THREE.MeshStandardMaterial({ color: 0x7c8a9e, roughness: 0.24, metalness: 0.85 });
+        [-2.2, 2.2].forEach((px) => {
+          const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 40, 12), pipeMat);
+          pipe.rotation.x = Math.PI / 2;
+          pipe.position.set(px, 4.0, 0);
+          scene.add(pipe);
+        });
+
+        // Generator / Breaker Panel (E)
+        generatorMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(1.2, 1.6, 0.7),
+          new THREE.MeshStandardMaterial({ color: 0x3b4454, emissive: 0xe58a2b, emissiveIntensity: 0.75, roughness: 0.38 })
+        );
+        generatorMesh.position.set(3.6, 1.1, 2.0);
+        scene.add(generatorMesh);
+
+        // Blast Door (E) with hazard frame
+        doorMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(10.8, 3.4, 0.45),
+          new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.7, roughness: 0.35 })
+        );
+        doorMesh.position.set(0, 1.7, -5.5);
+        scene.add(doorMesh);
+        const doorFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(11.2, 0.22, 0.6),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.35, roughness: 0.4 })
+        );
+        doorFrame.position.set(0, 3.45, -5.5);
+        scene.add(doorFrame);
+
+        // Extraction Hatch (E)
+        hatchMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(2.2, 0.25, 2.2),
+          new THREE.MeshStandardMaterial({ color: 0x14b8a6, emissive: 0x0d9488, emissiveIntensity: 0.5 })
+        );
+        hatchMesh.position.set(-3.6, 0.12, -15.5);
+        scene.add(hatchMesh);
+
+        // AI Partner: UNIT-04 (3D drone/bot)
+        unit04Group = new THREE.Group();
+        const uBody = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.38, 0),
+          new THREE.MeshStandardMaterial({ color: 0x49c5b6, emissive: 0x1d4ed8, emissiveIntensity: 0.4, metalness: 0.8, roughness: 0.2 })
+        );
+        unit04Group.add(uBody);
+        unit04Group.position.set(1.6, 1.55, 10.5);
+        scene.add(unit04Group);
+
+        // Monster: THE SIGNAL
+        monsterGroup = new THREE.Group();
+        const mCore = new THREE.Mesh(
+          new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.45, 1.3, 4, 8) : new THREE.CylinderGeometry(0.42, 0.55, 2.1, 10),
+          new THREE.MeshStandardMaterial({ color: 0x070709, emissive: 0x7f1d1d, emissiveIntensity: 0.75, roughness: 0.2 })
+        );
+        mCore.position.y = 1.25;
+        monsterGroup.add(mCore);
+        const mEye = new THREE.PointLight(0xef4444, 2.5, 8);
+        mEye.position.set(0, 1.8, 0);
+        monsterGroup.add(mEye);
+        monsterGroup.position.set(monsterPos.x, 0, monsterPos.z);
+        scene.add(monsterGroup);
+
+        // Emergency light flicker (keeps a readable floor in power-on mode)
+        if (emergencyLight) {
+          const flicker = Math.sin(t * 17) * Math.cos(t * 7.3);
+          emergencyLight.intensity = state.powerOn ? 1.85 : (flicker > 0.72 ? 0.95 : 2.55);
+        }
+        if (flashlightBeam && flashlightBeam.material) {
+          flashlightBeam.material.opacity = state.flashlightOn ? 0.14 * Math.min(1.3, state.lightBoost) : 0;
+        }
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+        const pMat = new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.08, transparent: true, opacity: 0.35 });
+        steamPoints = new THREE.Points(pGeo, pMat);
+        scene.add(steamPoints);
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        let lastTime = performance.now();
+        function animate(now) {
+          const dt = Math.min(0.05, (now - lastTime) / 1000);
+          lastTime = now;
+          const t = now * 0.001;
+
+          if (state.inGame) {
+            state.elapsedSec += dt;
+            const mins = Math.floor(state.elapsedSec / 60);
+            const secs = Math.floor(state.elapsedSec % 60);
+            hudTimer.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')} / 60:00`;
+
+            // Movement
+            const speed = (keys.ShiftLeft || keys.ShiftRight ? 6.2 : 4.1) * dt;
+            const forwardX = -Math.sin(yaw);
+            const forwardZ = -Math.cos(yaw);
+            const rightX = Math.cos(yaw);
+            const rightZ = -Math.sin(yaw);
+
+            let moveX = 0;
+            let moveZ = 0;
+            if (keys.KeyW || keys.ArrowUp) { moveX += forwardX; moveZ += forwardZ; }
+            if (keys.KeyS || keys.ArrowDown) { moveX -= forwardX; moveZ -= forwardZ; }
+            if (keys.KeyD || keys.ArrowRight) { moveX += rightX; moveZ += rightZ; }
+            if (keys.KeyA || keys.ArrowLeft) { moveX -= rightX; moveZ -= rightZ; }
+
+            const len = Math.hypot(moveX, moveZ);
+            if (len > 0) {
+              moveX = (moveX / len) * speed;
+              moveZ = (moveZ / len) * speed;
+              const nextX = Math.max(-4.8, Math.min(4.8, playerPos.x + moveX));
+              const nextZ = Math.max(-18.5, Math.min(18.5, playerPos.z + moveZ));
+
+              const blocked = colliders.some((c) => Math.hypot(nextX - c.x, nextZ - c.z) < c.r + 0.45);
+              if (!blocked) {
+                playerPos.x = nextX;
+                playerPos.z = nextZ;
+              }
+            }
+
+            // Camera + breathing sway
+            const bob = len > 0 ? Math.sin(t * 11) * 0.05 : Math.sin(t * 2.1) * 0.015;
+            camera.position.set(playerPos.x, playerPos.y + bob, playerPos.z);
+            camera.rotation.order = 'YXZ';
+            camera.rotation.y = yaw;
+            camera.rotation.x = pitch;
+
+            // Context prompt
+            if (Math.hypot(playerPos.x - 3.6, playerPos.z - 2.0) < 3.6) {
+              hudPrompt.textContent = '[E] Generator umschalten · [F] Lampe · [Q] Blitz · [M] Menü';
+            } else if (Math.hypot(playerPos.x - 0, playerPos.z - (-5.5)) < 4.2) {
+              hudPrompt.textContent = '[E] Schott öffnen/schließen · [F] Lampe · [Q] Blitz · [M] Menü';
+            } else if (Math.hypot(playerPos.x - (-3.6), playerPos.z - (-15.5)) < 4.2) {
+              hudPrompt.textContent = '[E] Evakuierungs-Luke prüfen · [F] Lampe · [M] Menü';
+            } else {
+              hudPrompt.textContent = '[WASD] Gehen · [Maus] Umschauen · [F] Lampe · [E] Interagieren · [Q] Blitz · [M] Menü';
+            }
+          } else {
+            // Live idle orbit camera behind start menu
+            camera.position.set(Math.sin(t * 0.25) * 2.4, 2.05, 6.5 + Math.cos(t * 0.2) * 2.2);
+            camera.lookAt(0, 1.5, -6);
+          }
+
+          // Emergency light flicker
+          if (emergencyLight) {
+            const flicker = Math.sin(t * 17) * Math.cos(t * 7.3);
+            emergencyLight.intensity = state.powerOn ? 1.4 : (flicker > 0.65 ? 0.4 : 2.5);
+          }
+
+          // UNIT-04 follow
+          if (unit04Group && state.aiPartnerOn) {
+            const targetX = playerPos.x + 1.5;
+            const targetZ = playerPos.z - 1.2;
+            unit04Group.position.x += (targetX - unit04Group.position.x) * 0.03;
+            unit04Group.position.z += (targetZ - unit04Group.position.z) * 0.03;
+            unit04Group.position.y = 1.55 + Math.sin(t * 3.2) * 0.12;
+            unit04Group.rotation.y += dt * 1.4;
+          }
+
+          // Monster patrol / stalk
+          if (state.flashCooldown > 0) state.flashCooldown = Math.max(0, state.flashCooldown - dt);
+          if (state.monsterStunTimer > 0) {
+            state.monsterStunTimer = Math.max(0, state.monsterStunTimer - dt);
+          } else {
+            monsterPos.z += monsterPos.dir * dt * (state.powerOn ? 1.8 : 2.6);
+            if (monsterPos.z > 6) monsterPos.dir = -1;
+            if (monsterPos.z < -16) monsterPos.dir = 1;
+            monsterPos.x = Math.sin(t * 0.65) * 2.6;
+          }
+          if (monsterGroup) {
+            monsterGroup.position.set(monsterPos.x, 0, monsterPos.z);
+            monsterGroup.rotation.y += dt * 0.9;
+          }
+
+          // Steam drift
+          if (steamPoints) {
+            const arr = steamPoints.geometry.attributes.position.array;
+            for (let i = 1; i < arr.length; i += 3) {
+              arr[i] += dt * 0.35;
+              if (arr[i] > 4.3) arr[i] = 0.2;
+            }
+            steamPoints.geometry.attributes.position.needsUpdate = true;
+          }
+
+          // Proximity panic vignette
+          const distMonster = Math.hypot(playerPos.x - monsterPos.x, playerPos.z - monsterPos.z);
+          vignette.classList.toggle('panic', state.inGame && distMonster < 8.5);
+
+          renderer.render(scene, camera);
+          requestAnimationFrame(animate);
+        }
+        requestAnimationFrame(animate);
+      }
+    })();
+  </script>
+</body>
+</html>
